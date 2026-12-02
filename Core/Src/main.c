@@ -22,7 +22,6 @@
 #include "i2c.h"
 #include "tim.h"
 #include "gpio.h"
-#include <stdio.h>
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
@@ -110,10 +109,9 @@ int main(void)
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
 
-  uint8_t shot_count = 0;
-  uint8_t make_count = 0;
-  uint8_t new_score = 0;
-  char score_string[4];
+  uint16_t shot_count = 0;
+  uint16_t make_count = 0;
+  uint16_t new_score = 1;
   ShotResult shot = SHOT_NONE;
 
   while (1)
@@ -129,8 +127,7 @@ int main(void)
 		  new_score = 1;
 	  }
 	  if(new_score == 1){
-	  	  snprintf(score_string, sizeof(score_string), "%d %d", make_count, shot_count);
-	  	  Matrix_Write_String(score_string, 0, 10, 0);
+		  Matrix_Display_Score(make_count, shot_count);
 	  	  new_score = 0;
 	  }
 

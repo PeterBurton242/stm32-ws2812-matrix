@@ -175,7 +175,7 @@ HAL_StatusTypeDef LIS3DH_EnableImpactInterrupt(void){
 
     // Set impact threshold
     // 0x02 = approximately 0.372g at +/-16g
-    status = LIS3DH_WriteRegister(LIS3DH_INT1_THS, 0x03);
+    status = LIS3DH_WriteRegister(LIS3DH_INT1_THS, 0x02);
     if (status != HAL_OK) return status;
 
     // No minimum duration required

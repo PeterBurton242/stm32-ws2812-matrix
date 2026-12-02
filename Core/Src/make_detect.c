@@ -51,7 +51,7 @@ void Make_Detect_Init(void){
 /// return: distance in mm
 uint16_t Make_Detect_Get_Distance(void){
 	uint8_t range_status = 0;
-	uint16_t distance_mm = 0;
+	uint16_t distance_mm = 10000;
 	int8_t read_status = 0;
 	uint8_t data_ready = 0;
 	/* wait for next sample to be ready */

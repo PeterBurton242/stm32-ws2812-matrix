@@ -9,4 +9,5 @@
 
 void Matrix_Test(void);
 void Matrix_Write_String(const char *string, uint8_t red, uint8_t green, uint8_t blue);
+void Matrix_Display_Score(uint16_t makes, uint16_t attempts);
 #endif

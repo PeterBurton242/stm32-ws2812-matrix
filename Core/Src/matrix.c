@@ -1,6 +1,7 @@
 #include "ws2812.h"
 #include "matrix.h"
 #include "font_library.h"
+#include <stdio.h>
 
 void Matrix_Set_Pixel(uint16_t x, uint16_t y, uint8_t red, uint8_t green, uint8_t blue);
 void Matrix_DrawGlyph(const uint8_t *glyph, uint16_t start_x, uint16_t start_y, uint8_t red, uint8_t green, uint8_t blue);
@@ -90,7 +91,7 @@ void Matrix_DrawGlyph(const uint8_t *glyph, uint16_t start_x, uint16_t start_y, 
                 uint16_t y = start_y + row;
 
                 // Only draw pixels inside the matrix
-                if (x < MATRIX_WIDTH && y < MATRIX_HEIGHT)
+                if (x <= MATRIX_WIDTH && y <= MATRIX_HEIGHT)
                 {
                     uint16_t pix_num = Coordinate_to_Pixel(x, y);
 
@@ -188,4 +189,19 @@ void Matrix_Write_String(const char *string, uint8_t red, uint8_t green, uint8_t
 		Matrix_Draw_String(string, 0, red, green, blue);
 		WS2812_Show();
 	}
+}
+
+
+void Matrix_Display_Score(uint16_t makes, uint16_t attempts){
+	makes = makes % 100;
+	attempts = attempts % 100;
+	char make_string[3];
+	char attepts_string[3];
+	snprintf(make_string, sizeof(make_string), "%d", makes);
+	snprintf(attepts_string, sizeof(attepts_string), "%d", attempts);
+	WS2812_Clear();
+	Matrix_Draw_String(make_string, 0, 0, 50, 0);
+	Matrix_Draw_String(attepts_string, 11, 0, 0, 50);
+	WS2812_Show();
+
 }
