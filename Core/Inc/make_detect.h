@@ -5,11 +5,10 @@
  *      Author: peterburton
  */
 
-#ifndef INC_MAKE_DETECT_H_
-#define INC_MAKE_DETECT_H_
+#ifndef	MAKE_DETECT_H
+#define MAKE_DETECT_H
 
-#define IN_RIM_THRESHOLD 222 // max distance from the back of the rim to the center of the ball
-
+#include "main.h"
 
 typedef enum {
 	MAKE_NO = 0,
@@ -17,8 +16,9 @@ typedef enum {
 	MAKE_UNDEF = 2
 } MakeResult;
 
+int Make_Detect_Init(void);
+void Make_Detect_EXTI_Callback(uint16_t GPIO_Pin);
+MakeResult Make_Detect_Update(void);
 
-void Make_Detect_Init(void);
-MakeResult Make_Detection(void);
+#endif
 
-#endif /* INC_MAKE_DETECT_H_ */

@@ -31,6 +31,7 @@
 #include "shot_classification.h"
 #include "tof_detect.h"
 #include "impact_detect.h"
+#include "shot_state.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -65,7 +66,11 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
     }
     else if (GPIO_Pin == GPIO_PIN_2)
     {
-        ToF_Detect_EXTI_Callback(GPIO_Pin);
+        Make_Detect_EXTI_Callback(GPIO_Pin);
+    }
+    else if (GPIO_Pin == GPIO_PIN_13)
+    {
+    	int yes = 1;
     }
 }
 /* USER CODE END PFP */
@@ -110,44 +115,25 @@ int main(void)
   /* USER CODE BEGIN 2 */
   //Make_Detect_Init();
   Impact_Detect_Init();
-
-  if (ToF_Detect_Init() != 0)
-  {
-      Error_Handler();
-  }
+  Make_Detect_Init();
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
 
-//  uint16_t shot_count = 0;
-//  uint16_t make_count = 0;
-//  uint16_t new_score = 1;
-//  ShotResult shot = SHOT_NONE;
-//
-//  while (1)
-//  {
-//	  shot = Shot_Classification_Update();
-//	  if(shot == SHOT_MAKE){
-//		  shot_count++;
-//		  make_count++;
-//		  new_score = 1;
-//	  }
-//	  else if (shot == SHOT_MISS){
-//		  shot_count++;
-//		  new_score = 1;
-//	  }
-//	  if(new_score == 1){
-//		  Matrix_Display_Score(make_count, shot_count);
-//	  	  new_score = 0;
-//	  }
-//
-//
-//  }
-  while (1)
-  {
-      Impact_Detection();
-      ToF_Detect_Update();
+  struct ShotScore shot_score;
+  shot_score.attempts = 0;
+  shot_score.makes = 0;
+  int curent_all = 0;
+  Matrix_Display_Score(shot_score.makes, shot_score.attempts);
+
+  while (1){
+	  curent_all = shot_score.attempts + shot_score.makes;
+	  Score_Tracker_Update(&shot_score);
+	  if((shot_score.attempts + shot_score.makes) - curent_all){
+		  Matrix_Display_Score(shot_score.makes, shot_score.attempts);
+	  }
+
   }
     /* USER CODE END WHILE */
 

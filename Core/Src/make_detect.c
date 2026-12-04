@@ -1,98 +1,88 @@
+
 #include "make_detect.h"
-#include "vl53l1x.h"
-#include "vl53l1_platform.h"
 #include "VL53L1X_api.h"
-#include "matrix.h"
-#include <stdio.h>
 
-uint16_t Make_Detect_Get_Distance(void);
+#define MAKE_ADDR         0x52
+#define MAKE_THRESHOLD_MM 224
+#define MAKE_COOLDOWN_MS  300
 
+static volatile uint8_t make_pending = 0;
+uint16_t make_distance_mm = 0;
 
-/// name: Make_Detect_Init
-/// inputs: none
-/// function: initializes ToF sensor using function from the VL53L1X library
-/// return: none
-void Make_Detect_Init(void){
-	  uint8_t boot_state = 0;
+int Make_Detect_Init(void)
+{
+    int status;
 
-	  int8_t boot_status = 0;
-	  int8_t init_status = -1;
+    make_pending = 0;
 
-	  boot_status = VL53L1X_BootState(0x52, &boot_state);
+    // Initialize VL53L1X
+    status = VL53L1X_SensorInit(MAKE_ADDR);
+    if (status != 0) return status;
 
-	  if (boot_status == 0 && (boot_state & 0x01)){
-	      init_status = VL53L1X_SensorInit(0x52);
-	  }
+    // Short distance mode
+    status = VL53L1X_SetDistanceMode(MAKE_ADDR, 1);
+    if (status != 0) return status;
 
-	  int8_t mode_status = -1;
-	  int8_t timing_status = -1;
-	  int8_t period_status = -1;
+    // Measurement timing
+    status = VL53L1X_SetTimingBudgetInMs(MAKE_ADDR, 20);
+    if (status != 0) return status;
 
-	  if (init_status == 0){
-	      mode_status = VL53L1X_SetDistanceMode(0x52, 1);
+    status = VL53L1X_SetInterMeasurementInMs(MAKE_ADDR, 25);
+    if (status != 0) return status;
 
-	      if (mode_status == 0){
-	          timing_status = VL53L1X_SetTimingBudgetInMs(0x52, 20);
-	      }
+    // Configure GPIO1 to go LOW during interrupt
+    status = VL53L1X_SetInterruptPolarity(MAKE_ADDR, 0);
+    if (status != 0) return status;
 
-	      if (timing_status == 0){
-	          period_status = VL53L1X_SetInterMeasurementInMs(0x52, 25);
-	      }
+    // Interrupt when distance is below 200 mm
+    status = VL53L1X_SetDistanceThreshold(
+        MAKE_ADDR,
+        MAKE_THRESHOLD_MM,
+        500,
+        0,
+        1
+    );
+    if (status != 0) return status;
 
-	      if (period_status == 0){
-	    	  VL53L1X_StartRanging(0x52);
-	      }
-	  }
+    // Start continuous measurements
+    status = VL53L1X_StartRanging(MAKE_ADDR);
+    if (status != 0) return status;
+
+    return 0;
 }
 
-/// name: Make_Detect_Get_Distance
-/// inputs: none
-/// function: gets the distance in mm from the ToF sensor
-/// return: distance in mm
-uint16_t Make_Detect_Get_Distance(void){
-	uint8_t range_status = 0;
-	uint16_t distance_mm = 10000;
-	int8_t read_status = 0;
-	uint8_t data_ready = 0;
-	/* wait for next sample to be ready */
-	read_status = VL53L1X_CheckForDataReady(0x52, (uint8_t *)&data_ready);
-
-	if (read_status == 0 && data_ready){
-
-	  read_status = VL53L1X_GetRangeStatus(0x52, (uint8_t *)&range_status);
-
-	  if (read_status == 0)
-	  {
-		  read_status = VL53L1X_GetDistance(0x52, (uint16_t *)&distance_mm);
-	  }
-
-	  if (read_status == 0){
-		  read_status = VL53L1X_ClearInterrupt(0x52);
-	  }
-	}
-
-	return distance_mm;
+// Called by STM32 EXTI callback
+void Make_Detect_EXTI_Callback(uint16_t GPIO_Pin)
+{
+    if (GPIO_Pin == GPIO_PIN_2)
+    {
+        make_pending = 1;
+    }
 }
 
-/// name: Make_Detection
-/// inputs: none
-/// function: determines if something passed through the rim
-/// return: make result
-MakeResult Make_Detection(void){
+// Called repeatedly from main loop
+MakeResult Make_Detect_Update(void)
+{
+    if (!make_pending)
+        return MAKE_NO;
 
-	MakeResult shot_result = MAKE_UNDEF;
-	uint16_t distance_mm = Make_Detect_Get_Distance();
+    make_pending = 0;
 
-	if(distance_mm <= IN_RIM_THRESHOLD){
-	  shot_result = MAKE_YES;
-	}
-	else{
-	  shot_result = MAKE_NO;
-	}
+    uint16_t distance;
 
-	return shot_result;
+    if (VL53L1X_GetDistance(MAKE_ADDR, &distance) == 0)
+    {
+        make_distance_mm = distance;
+
+        if (distance < MAKE_THRESHOLD_MM)
+        {
+        	// Basketball detected
+			VL53L1X_ClearInterrupt(MAKE_ADDR);
+			return MAKE_YES;
+        }
+    }
+
+    // Clear interrupt and rearm ranging
+    VL53L1X_ClearInterrupt(MAKE_ADDR);
 }
-
-
-
 
