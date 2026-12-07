@@ -29,9 +29,8 @@
 #include "make_detect.h"
 #include "impact_detect.h"
 #include "shot_classification.h"
-#include "tof_detect.h"
 #include "impact_detect.h"
-#include "shot_state.h"
+#include "user_button.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -70,7 +69,7 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
     }
     else if (GPIO_Pin == GPIO_PIN_13)
     {
-    	int yes = 1;
+    	User_Button_EXTI_Callback(GPIO_Pin);
     }
 }
 /* USER CODE END PFP */
@@ -121,7 +120,7 @@ int main(void)
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
 
-  struct ShotScore shot_score;
+  ShotScore shot_score;
   shot_score.attempts = 0;
   shot_score.makes = 0;
   int curent_all = 0;

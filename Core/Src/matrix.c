@@ -192,16 +192,16 @@ void Matrix_Write_String(const char *string, uint8_t red, uint8_t green, uint8_t
 }
 
 
-void Matrix_Display_Score(uint16_t makes, uint16_t attempts){
-	makes = makes % 100;
-	attempts = attempts % 100;
-	char make_string[3];
-	char attepts_string[3];
-	snprintf(make_string, sizeof(make_string), "%d", makes);
-	snprintf(attepts_string, sizeof(attepts_string), "%d", attempts);
+void Matrix_Display_Score(uint16_t score_1, uint16_t score_2){
+	score_1 = score_1 % 100;
+	score_2 = score_2 % 100;
+	char score1_string[3];
+	char score2_string[3];
+	snprintf(score1_string, sizeof(score1_string), "%d", score_1);
+	snprintf(score2_string, sizeof(score2_string), "%d", score_2);
 	WS2812_Clear();
-	Matrix_Draw_String(make_string, 0, 0, 50, 0);
-	Matrix_Draw_String(attepts_string, 11, 0, 0, 50);
+	Matrix_Draw_String(score1_string, 0, 0, 50, 0);
+	Matrix_Draw_String(score2_string, 11, 0, 0, 50);
 	WS2812_Show();
 
 }
