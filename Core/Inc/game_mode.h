@@ -19,7 +19,7 @@ typedef enum{
 
 typedef enum{
 	STATE_MENU,
-	STATE_BEGIN,
+	STATE_GAME_START,
 	STATE_PLAYER_TURN,
 	STATE_GAME_OVER
 } GameState;
@@ -30,5 +30,18 @@ typedef struct{
 	uint8_t current_player;
 	// add score stuff
 } GameContext;
+
+typedef struct{
+	GameState state;
+	uint8_t current_player;
+	uint8_t player1_letters;
+	uint8_t player2_letters;
+	uint8_t pressure;
+	ShotScore turn_score;
+} PigContext;
+
+
+void pig_mode(PigContext *p_ctx);
+//void shoot_around_mode(GameContext *ctx);
 
 #endif /* GAME_MODE_H */

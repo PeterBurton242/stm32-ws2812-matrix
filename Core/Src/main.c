@@ -31,6 +31,7 @@
 #include "shot_classification.h"
 #include "impact_detect.h"
 #include "user_button.h"
+#include "game_mode.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -120,18 +121,21 @@ int main(void)
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
 
-  ShotScore shot_score;
-  shot_score.attempts = 0;
-  shot_score.makes = 0;
-  int curent_all = 0;
-  Matrix_Display_Score(shot_score.makes, shot_score.attempts);
+//  ShotScore shot_score;
+//  shot_score.attempts = 0;
+//  shot_score.makes = 0;
+//  int curent_all = 0;
+//  Matrix_Display_Score(shot_score.makes, shot_score.attempts);
 
+  PigContext pig_context;
+  pig_context.state = STATE_GAME_START;
   while (1){
-	  curent_all = shot_score.attempts + shot_score.makes;
-	  Score_Tracker_Update(&shot_score);
-	  if((shot_score.attempts + shot_score.makes) - curent_all){
-		  Matrix_Display_Score(shot_score.makes, shot_score.attempts);
-	  }
+//	  curent_all = shot_score.attempts + shot_score.makes;
+//	  Score_Tracker_Update(&shot_score);
+//	  if((shot_score.attempts + shot_score.makes) - curent_all){
+//		  Matrix_Display_Score(shot_score.makes, shot_score.attempts);
+//	  }
+	  pig_mode(&pig_context);
 
   }
     /* USER CODE END WHILE */

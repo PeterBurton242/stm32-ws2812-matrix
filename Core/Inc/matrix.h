@@ -8,6 +8,7 @@
 
 
 void Matrix_Test(void);
+void Matrix_Draw_String(const char *string, int16_t start_x, uint8_t red, uint8_t green, uint8_t blue);
 void Matrix_Write_String(const char *string, uint8_t red, uint8_t green, uint8_t blue);
 void Matrix_Display_Score(uint16_t score_1, uint16_t score_2);
 #endif
