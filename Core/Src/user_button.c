@@ -8,7 +8,7 @@
 #include "main.h"
 #include "user_button.h"
 
-static uint8_t button_flag = 0;
+uint8_t button_flag = 0;
 
 void User_Button_EXTI_Callback(uint16_t GPIO_Pin)
 {

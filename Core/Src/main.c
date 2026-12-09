@@ -32,6 +32,7 @@
 #include "impact_detect.h"
 #include "user_button.h"
 #include "game_mode.h"
+#include "game_manager.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -97,7 +98,7 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
-
+  ManagerContext game_manager_context;
   /* USER CODE END Init */
 
   /* Configure the system clock */
@@ -113,9 +114,9 @@ int main(void)
   MX_TIM1_Init();
   MX_I2C1_Init();
   /* USER CODE BEGIN 2 */
-  //Make_Detect_Init();
   Impact_Detect_Init();
   Make_Detect_Init();
+  Manager_Init(&game_manager_context);
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -127,15 +128,14 @@ int main(void)
 //  int curent_all = 0;
 //  Matrix_Display_Score(shot_score.makes, shot_score.attempts);
 
-  PigContext pig_context;
-  pig_context.state = STATE_GAME_START;
+
   while (1){
 //	  curent_all = shot_score.attempts + shot_score.makes;
 //	  Score_Tracker_Update(&shot_score);
 //	  if((shot_score.attempts + shot_score.makes) - curent_all){
 //		  Matrix_Display_Score(shot_score.makes, shot_score.attempts);
 //	  }
-	  pig_mode(&pig_context);
+	  Manager_Update(&game_manager_context);
 
   }
     /* USER CODE END WHILE */

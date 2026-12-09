@@ -1,6 +1,7 @@
 #include "ws2812.h"
 #include "matrix.h"
 #include "font_library.h"
+#include "user_button.h"
 #include <stdio.h>
 
 void Matrix_Set_Pixel(uint16_t x, uint16_t y, uint8_t red, uint8_t green, uint8_t blue);
@@ -172,13 +173,16 @@ void Matrix_Write_String(const char *string, uint8_t red, uint8_t green, uint8_t
 	if(width > MATRIX_WIDTH)
 	{
 		// scroll double the width of the entire string to show everything
-		int16_t overflow = width;
+		int16_t overflow = width - 20;
 		for(int16_t scroll = overflow; scroll > (-overflow); scroll--)
 		{
 			WS2812_Clear();
-			Matrix_Draw_String(string, scroll, red, green, blue);
+			Matrix_Draw_String(string, (scroll - (width / 2)), red, green, blue);
 			WS2812_Show();
-			HAL_Delay(60); // show frame for at least 60ms
+			if(Get_User_Button_State()){
+				break;
+			}
+			HAL_Delay(45); // show frame for at least 60ms
 		}
 
 	}

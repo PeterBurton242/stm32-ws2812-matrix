@@ -14,23 +14,6 @@
 void Get_Pig_Score(char *pig_string, uint8_t num_letters);
 void Display_Pig_Score(uint8_t player, uint8_t num_letters);
 
-//void shoot_around_mode(GameContext *ctx){
-//	if(ctx->mode != MODE_SHOOT_ARROUND){
-//		ctx->state = STATE_MENU;
-//	}
-//
-//	switch(ctx->state){
-//		case STATE_MENU:
-//			ctx->mode = MODE_NONE;
-//		case STATE_GAME_START:
-//			// display somthing at the start of the game
-//			// move into player turn
-//			ctx->state = STATE_PLAYER_TURN;
-//
-//	}
-//		//////////
-//}
-
 void Display_Pig_Score(uint8_t player, uint8_t num_letters){
 	char player_string[2];
 	char letters_string[4];
@@ -63,7 +46,7 @@ void Get_Pig_Score(char *pig_string, uint8_t num_letters){
 	}
 }
 
-void pig_mode(PigContext *p_ctx){
+void Pig_Mode(PigContext *p_ctx){
 	// make sure in pig mode
 	switch(p_ctx->state){
 		case STATE_GAME_START:
@@ -89,6 +72,9 @@ void pig_mode(PigContext *p_ctx){
 
 			// WAIT for something to happen on the hoop
 			while(p_ctx->turn_score.attempts == 0){
+				if(Get_User_Button_State()){
+					break;
+				}
 				Score_Tracker_Update(&p_ctx->turn_score);
 			}
 			uint32_t now = HAL_GetTick();
@@ -126,10 +112,36 @@ void pig_mode(PigContext *p_ctx){
 			}
 			break;
 		case STATE_GAME_OVER:
-			Matrix_Write_String("GAME OVER", 50, 0, 50);
-			Matrix_Write_String("PLAYER X WINS", 0, 50, 0);
+			Matrix_Write_String("GAME OVER", 50, 0, 0);
+			if(p_ctx->current_player == 1){
+				Matrix_Write_String("PLAYER 1 WINS", 0, 50, 0);
+			}
+			else{
+				Matrix_Write_String("PLAYER 2 WINS", 0, 50, 0);
+			}
 			p_ctx->state = STATE_GAME_START; // move back to menu
 			break;
 
 	}
+}
+
+void Shoot_Around_Mode(GameContext *ctx){
+	switch(ctx->state){
+		case STATE_GAME_START:
+			// display somthing at the start of the game
+			// move into player turn
+			ctx->shot_score.attempts = 0;
+			ctx->shot_score.makes = 0;
+			ctx->state = STATE_PLAYER_TURN;
+			break;
+		case STATE_PLAYER_TURN:
+			Score_Tracker_Update(&ctx->shot_score);
+			Matrix_Display_Score(ctx->shot_score.makes, ctx->shot_score.attempts);
+			break;
+		default:
+			ctx->mode = MODE_MENU;
+			break;
+
+	}
+		//////////
 }
