@@ -4,7 +4,10 @@
 #include "user_button.h"
 #include <stdio.h>
 
-void Matrix_Set_Pixel(uint16_t x, uint16_t y, uint8_t red, uint8_t green, uint8_t blue);
+
+#define DISPLAY_PADDING 		20
+#define SCROLL_REFRESH_RATE_MS 	45
+
 void Matrix_DrawGlyph(const uint8_t *glyph, uint16_t start_x, uint16_t start_y, uint8_t red, uint8_t green, uint8_t blue);
 void Matrix_Draw_Character(char character, int16_t start_x, uint8_t red, uint8_t green, uint8_t blue);
 
@@ -173,7 +176,7 @@ void Matrix_Write_String(const char *string, uint8_t red, uint8_t green, uint8_t
 	if(width > MATRIX_WIDTH)
 	{
 		// scroll double the width of the entire string to show everything
-		int16_t overflow = width - 20;
+		int16_t overflow = width - DISPLAY_PADDING;
 		for(int16_t scroll = overflow; scroll > (-overflow); scroll--)
 		{
 			WS2812_Clear();
@@ -182,7 +185,7 @@ void Matrix_Write_String(const char *string, uint8_t red, uint8_t green, uint8_t
 			if(Get_User_Button_State()){
 				break;
 			}
-			HAL_Delay(45); // show frame for at least 60ms
+			HAL_Delay(SCROLL_REFRESH_RATE_MS); // show frame for at least 60ms
 		}
 
 	}

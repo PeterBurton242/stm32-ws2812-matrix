@@ -19,6 +19,7 @@ typedef struct{
 	uint32_t timer_start;
 	GameContext shoot_around_context;
 	PigContext pig_context;
+	ChallengeContext challenge_context;
 } ManagerContext;
 
 void Manager_Init(ManagerContext* m_ctx);

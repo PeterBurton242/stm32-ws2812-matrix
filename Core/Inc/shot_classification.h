@@ -24,5 +24,6 @@ typedef struct{
 ShotResult Shot_Classification_Update(void);
 void Score_Tracker_Update(ShotScore *shot_score);
 ShotResult Get_Last_Shot_Result(void);
+void Clear_Interrupts(void);
 
 #endif /* INC_SHOT_CLASSIFICATION_H_ */

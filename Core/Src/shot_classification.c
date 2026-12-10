@@ -14,6 +14,12 @@
 static uint32_t last_make_time = 0;
 static uint32_t last_miss_time = 0;
 
+void Clear_Interrupts(void){
+	Make_Detect_Update();
+	Impact_Detection();
+
+}
+
 ShotResult Shot_Classification_Update(void){
 
 	if(Make_Detect_Update() == MAKE_YES){

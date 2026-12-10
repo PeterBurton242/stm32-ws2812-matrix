@@ -24,13 +24,22 @@ typedef enum{
 } GameState;
 
 typedef struct{
-	GameMode mode;
+	uint8_t game_complete;
 	GameState state;
 	uint8_t current_player;
 	ShotScore shot_score;
 } GameContext;
 
 typedef struct{
+	uint8_t game_complete;
+	GameState state;
+	uint8_t shot_number;
+	uint8_t makes;
+	ShotScore turn_score;
+} ChallengeContext;
+
+typedef struct{
+	uint8_t game_complete;
 	GameState state;
 	uint8_t current_player;
 	uint8_t player1_letters;
@@ -41,6 +50,7 @@ typedef struct{
 
 void Shoot_Around_Mode(GameContext *ctx);
 void Pig_Mode(PigContext *p_ctx);
+void Challange_Mode(ChallengeContext *c_ctx);
 //void shoot_around_mode(GameContext *ctx);
 
 #endif /* GAME_MODE_H */
