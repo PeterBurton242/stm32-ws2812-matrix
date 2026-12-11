@@ -9,15 +9,15 @@
   *
   ******************************************************************************
   */
-
 /**
  * @file  vl53l1x_api.c
  * @brief Functions implementation
  */
-
 #include "VL53L1X_api.h"
 #include <string.h>
+#include "stm32l4xx_hal.h"
 
+/* Project modifications: fail-fast I2C handling and bounded initialization. */
 #if 0
 uint8_t VL51L1X_NVM_CONFIGURATION[] = {
 0x00, /* 0x00 : not user-modifiable */
@@ -56,7 +56,6 @@ uint8_t VL51L1X_NVM_CONFIGURATION[] = {
 0x00, /* 0x23 : not user-modifiable */
 }
 #endif
-
 const uint8_t VL51L1X_DEFAULT_CONFIGURATION[] = {
 0x00, /* 0x2d : set bit 2 and 5 to 1 for fast plus mode (1MHz I2C), else don't touch */
 0x00, /* 0x2e : bit 0 if I2C pulled up at 1.8V, else set bit 0 to 1 (pull up at AVDD) */
@@ -150,16 +149,13 @@ const uint8_t VL51L1X_DEFAULT_CONFIGURATION[] = {
 0x00, /* 0x86 : clear interrupt, use ClearInterrupt() */
 0x00  /* 0x87 : start ranging, use StartRanging() or StopRanging(), If you want an automatic start after VL53L1X_init() call, put 0x40 in location 0x87 */
 };
-
 static const uint8_t status_rtn[24] = { 255, 255, 255, 5, 2, 4, 1, 7, 3, 0,
 	255, 255, 9, 13, 255, 255, 255, 255, 10, 6,
 	255, 255, 11, 12
 };
-
 VL53L1X_ERROR VL53L1X_GetSWVersion(VL53L1X_Version_t *pVersion)
 {
 	VL53L1X_ERROR Status = 0;
-
 	pVersion->major = VL53L1X_IMPLEMENTATION_VER_MAJOR;
 	pVersion->minor = VL53L1X_IMPLEMENTATION_VER_MINOR;
 	pVersion->build = VL53L1X_IMPLEMENTATION_VER_SUB;
@@ -170,43 +166,52 @@ VL53L1X_ERROR VL53L1X_GetSWVersion(VL53L1X_Version_t *pVersion)
 VL53L1X_ERROR VL53L1X_SetI2CAddress(uint16_t dev, uint8_t new_address)
 {
 	VL53L1X_ERROR status = 0;
-
 	status |= VL53L1_WrByte(dev, VL53L1_I2C_SLAVE__DEVICE_ADDRESS, new_address >> 1);
 	return status;
 }
 
 VL53L1X_ERROR VL53L1X_SensorInit(uint16_t dev)
 {
-	VL53L1X_ERROR status = 0;
-	uint8_t Addr = 0x00, tmp =0;
-	uint16_t timeout_counter = 0;
+    VL53L1X_ERROR status;
+    uint8_t ready = 0;
+    uint32_t start;
 
-	for (Addr = 0x2D; Addr <= 0x87; Addr++){
-		status |= VL53L1_WrByte(dev, Addr, VL51L1X_DEFAULT_CONFIGURATION[Addr - 0x2D]);
-	}
-	status |= VL53L1X_StartRanging(dev);
-	while (tmp == 0)
-	{
-		status = VL53L1X_CheckForDataReady(dev, &tmp);
-		timeout_counter++;
-		if (timeout_counter >= 1000)
-		{
-			status = (uint8_t)VL53L1X_ERROR_TIMEOUT;
-			return status;
-		}
-		status = VL53L1_WaitMs(dev, 1);
-	}
-	status |= VL53L1X_ClearInterrupt(dev);
-	status |= VL53L1X_StopRanging(dev);
-	status |= VL53L1_WrByte(dev, VL53L1_VHV_CONFIG__TIMEOUT_MACROP_LOOP_BOUND, 0x09); /* two bounds VHV */
-	status |= VL53L1_WrByte(dev, 0x0B, 0); /* start VHV from the previous temperature */
-	return status;
+    for (uint8_t addr = 0x2D; addr <= 0x87; addr++) {
+        status = VL53L1_WrByte(dev, addr,
+                    VL51L1X_DEFAULT_CONFIGURATION[addr - 0x2D]);
+        if (status != 0) return status;
+    }
+    status = VL53L1X_StartRanging(dev);
+    if (status != 0) return status;
+    start = HAL_GetTick();
+    while (!ready) {
+        status = VL53L1X_CheckForDataReady(dev, &ready);
+        if (status != 0) {
+            (void)VL53L1X_StopRanging(dev);
+            return status;
+        }
+        if (ready) break;
+        if ((HAL_GetTick() - start) >= 1000U) {
+            (void)VL53L1X_StopRanging(dev);
+            return VL53L1X_ERROR_TIMEOUT;
+        }
+        HAL_Delay(1);
+    }
+    status = VL53L1X_ClearInterrupt(dev);
+    if (status != 0) {
+        (void)VL53L1X_StopRanging(dev);
+        return status;
+    }
+    status = VL53L1X_StopRanging(dev);
+    if (status != 0) return status;
+    status = VL53L1_WrByte(dev, VL53L1_VHV_CONFIG__TIMEOUT_MACROP_LOOP_BOUND, 0x09);
+    if (status != 0) return status;
+    return VL53L1_WrByte(dev, 0x0B, 0);
 }
 
 VL53L1X_ERROR VL53L1X_ClearInterrupt(uint16_t dev)
 {
 	VL53L1X_ERROR status = 0;
-
 	status |= VL53L1_WrByte(dev, SYSTEM__INTERRUPT_CLEAR, 0x01);
 	return status;
 }
@@ -215,10 +220,11 @@ VL53L1X_ERROR VL53L1X_SetInterruptPolarity(uint16_t dev, uint8_t NewPolarity)
 {
 	uint8_t Temp;
 	VL53L1X_ERROR status = 0;
-
 	status |= VL53L1_RdByte(dev, GPIO_HV_MUX__CTRL, &Temp);
+	if (status != 0) return status;
 	Temp = Temp & 0xEF;
-	status |= VL53L1_WrByte(dev, GPIO_HV_MUX__CTRL, Temp | (!(NewPolarity & 1)) << 4);
+	status = VL53L1_WrByte(dev, GPIO_HV_MUX__CTRL, Temp | (!(NewPolarity & 1)) << 4);
+	if (status != 0) return status;
 	return status;
 }
 
@@ -226,8 +232,8 @@ VL53L1X_ERROR VL53L1X_GetInterruptPolarity(uint16_t dev, uint8_t *pInterruptPola
 {
 	uint8_t Temp;
 	VL53L1X_ERROR status = 0;
-
 	status |= VL53L1_RdByte(dev, GPIO_HV_MUX__CTRL, &Temp);
+	if (status != 0) return status;
 	Temp = Temp & 0x10;
 	*pInterruptPolarity = !(Temp>>4);
 	return status;
@@ -236,7 +242,6 @@ VL53L1X_ERROR VL53L1X_GetInterruptPolarity(uint16_t dev, uint8_t *pInterruptPola
 VL53L1X_ERROR VL53L1X_StartRanging(uint16_t dev)
 {
 	VL53L1X_ERROR status = 0;
-
 	status |= VL53L1_WrByte(dev, SYSTEM__MODE_START, 0x40);	/* Enable VL53L1X */
 	return status;
 }
@@ -244,7 +249,6 @@ VL53L1X_ERROR VL53L1X_StartRanging(uint16_t dev)
 VL53L1X_ERROR VL53L1X_StopRanging(uint16_t dev)
 {
 	VL53L1X_ERROR status = 0;
-
 	status |= VL53L1_WrByte(dev, SYSTEM__MODE_START, 0x00);	/* Disable VL53L1X */
 	return status;
 }
@@ -254,8 +258,8 @@ VL53L1X_ERROR VL53L1X_CheckForDataReady(uint16_t dev, uint8_t *isDataReady)
 	uint8_t Temp;
 	uint8_t IntPol;
 	VL53L1X_ERROR status = 0;
-
-	status |= VL53L1X_GetInterruptPolarity(dev, &IntPol);
+	status = VL53L1X_GetInterruptPolarity(dev, &IntPol);
+	if (status != 0) return status;
 	status |= VL53L1_RdByte(dev, GPIO__TIO_HV_STATUS, &Temp);
 	/* Read in the register to check if a new value is available */
 	if (status == 0){
@@ -269,55 +273,69 @@ VL53L1X_ERROR VL53L1X_CheckForDataReady(uint16_t dev, uint8_t *isDataReady)
 
 VL53L1X_ERROR VL53L1X_SetTimingBudgetInMs(uint16_t dev, uint16_t TimingBudgetInMs)
 {
-	uint16_t DM;
+	uint16_t DM = 0;
 	VL53L1X_ERROR  status=0;
-
-	status |= VL53L1X_GetDistanceMode(dev, &DM);
+	status = VL53L1X_GetDistanceMode(dev, &DM);
+	if (status != 0) return status;
 	if (DM == 0)
 		return 1;
 	else if (DM == 1) {	/* Short DistanceMode */
 		switch (TimingBudgetInMs) {
 		case 15: /* only available in short distance mode */
-			VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_A_HI,
+			status = VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_A_HI,
 					0x01D);
-			VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_B_HI,
+			if (status != 0) return status;
+			status = VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_B_HI,
 					0x0027);
+			if (status != 0) return status;
 			break;
 		case 20:
-			VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_A_HI,
+			status = VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_A_HI,
 					0x0051);
-			VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_B_HI,
+			if (status != 0) return status;
+			status = VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_B_HI,
 					0x006E);
+			if (status != 0) return status;
 			break;
 		case 33:
-			VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_A_HI,
+			status = VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_A_HI,
 					0x00D6);
-			VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_B_HI,
+			if (status != 0) return status;
+			status = VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_B_HI,
 					0x006E);
+			if (status != 0) return status;
 			break;
 		case 50:
-			VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_A_HI,
+			status = VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_A_HI,
 					0x1AE);
-			VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_B_HI,
+			if (status != 0) return status;
+			status = VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_B_HI,
 					0x01E8);
+			if (status != 0) return status;
 			break;
 		case 100:
-			VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_A_HI,
+			status = VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_A_HI,
 					0x02E1);
-			VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_B_HI,
+			if (status != 0) return status;
+			status = VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_B_HI,
 					0x0388);
+			if (status != 0) return status;
 			break;
 		case 200:
-			VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_A_HI,
+			status = VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_A_HI,
 					0x03E1);
-			VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_B_HI,
+			if (status != 0) return status;
+			status = VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_B_HI,
 					0x0496);
+			if (status != 0) return status;
 			break;
 		case 500:
-			VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_A_HI,
+			status = VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_A_HI,
 					0x0591);
-			VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_B_HI,
+			if (status != 0) return status;
+			status = VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_B_HI,
 					0x05C1);
+			if (status != 0) return status;
 			break;
 		default:
 			status = 1;
@@ -326,40 +344,52 @@ VL53L1X_ERROR VL53L1X_SetTimingBudgetInMs(uint16_t dev, uint16_t TimingBudgetInM
 	} else {
 		switch (TimingBudgetInMs) {
 		case 20:
-			VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_A_HI,
+			status = VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_A_HI,
 					0x001E);
-			VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_B_HI,
+			if (status != 0) return status;
+			status = VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_B_HI,
 					0x0022);
+			if (status != 0) return status;
 			break;
 		case 33:
-			VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_A_HI,
+			status = VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_A_HI,
 					0x0060);
-			VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_B_HI,
+			if (status != 0) return status;
+			status = VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_B_HI,
 					0x006E);
+			if (status != 0) return status;
 			break;
 		case 50:
-			VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_A_HI,
+			status = VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_A_HI,
 					0x00AD);
-			VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_B_HI,
+			if (status != 0) return status;
+			status = VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_B_HI,
 					0x00C6);
+			if (status != 0) return status;
 			break;
 		case 100:
-			VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_A_HI,
+			status = VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_A_HI,
 					0x01CC);
-			VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_B_HI,
+			if (status != 0) return status;
+			status = VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_B_HI,
 					0x01EA);
+			if (status != 0) return status;
 			break;
 		case 200:
-			VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_A_HI,
+			status = VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_A_HI,
 					0x02D9);
-			VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_B_HI,
+			if (status != 0) return status;
+			status = VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_B_HI,
 					0x02F8);
+			if (status != 0) return status;
 			break;
 		case 500:
-			VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_A_HI,
+			status = VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_A_HI,
 					0x048F);
-			VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_B_HI,
+			if (status != 0) return status;
+			status = VL53L1_WrWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_B_HI,
 					0x04A4);
+			if (status != 0) return status;
 			break;
 		default:
 			status = 1;
@@ -373,8 +403,8 @@ VL53L1X_ERROR VL53L1X_GetTimingBudgetInMs(uint16_t dev, uint16_t *pTimingBudget)
 {
 	uint16_t Temp;
 	VL53L1X_ERROR status = 0;
-
 	status |= VL53L1_RdWord(dev, RANGE_CONFIG__TIMEOUT_MACROP_A_HI, &Temp);
+	if (status != 0) return status;
 	switch (Temp) {
 		case 0x001D :
 			*pTimingBudget = 15;
@@ -414,32 +444,42 @@ VL53L1X_ERROR VL53L1X_SetDistanceMode(uint16_t dev, uint16_t DM)
 {
 	uint16_t TB;
 	VL53L1X_ERROR status = 0;
-
 	status |= VL53L1X_GetTimingBudgetInMs(dev, &TB);
 	if (status != 0)
 		return 1;
 	switch (DM) {
 	case 1:
 		status = VL53L1_WrByte(dev, PHASECAL_CONFIG__TIMEOUT_MACROP, 0x14);
+		if (status != 0) return status;
 		status = VL53L1_WrByte(dev, RANGE_CONFIG__VCSEL_PERIOD_A, 0x07);
+		if (status != 0) return status;
 		status = VL53L1_WrByte(dev, RANGE_CONFIG__VCSEL_PERIOD_B, 0x05);
+		if (status != 0) return status;
 		status = VL53L1_WrByte(dev, RANGE_CONFIG__VALID_PHASE_HIGH, 0x38);
+		if (status != 0) return status;
 		status = VL53L1_WrWord(dev, SD_CONFIG__WOI_SD0, 0x0705);
+		if (status != 0) return status;
 		status = VL53L1_WrWord(dev, SD_CONFIG__INITIAL_PHASE_SD0, 0x0606);
+		if (status != 0) return status;
 		break;
 	case 2:
 		status = VL53L1_WrByte(dev, PHASECAL_CONFIG__TIMEOUT_MACROP, 0x0A);
+		if (status != 0) return status;
 		status = VL53L1_WrByte(dev, RANGE_CONFIG__VCSEL_PERIOD_A, 0x0F);
+		if (status != 0) return status;
 		status = VL53L1_WrByte(dev, RANGE_CONFIG__VCSEL_PERIOD_B, 0x0D);
+		if (status != 0) return status;
 		status = VL53L1_WrByte(dev, RANGE_CONFIG__VALID_PHASE_HIGH, 0xB8);
+		if (status != 0) return status;
 		status = VL53L1_WrWord(dev, SD_CONFIG__WOI_SD0, 0x0F0D);
+		if (status != 0) return status;
 		status = VL53L1_WrWord(dev, SD_CONFIG__INITIAL_PHASE_SD0, 0x0E0E);
+		if (status != 0) return status;
 		break;
 	default:
 		status = 1;
 		break;
 	}
-
 	if (status == 0)
 		status |= VL53L1X_SetTimingBudgetInMs(dev, TB);
 	return status;
@@ -447,27 +487,27 @@ VL53L1X_ERROR VL53L1X_SetDistanceMode(uint16_t dev, uint16_t DM)
 
 VL53L1X_ERROR VL53L1X_GetDistanceMode(uint16_t dev, uint16_t *DM)
 {
-	uint8_t TempDM, status=0;
-
-	status |= VL53L1_RdByte(dev,PHASECAL_CONFIG__TIMEOUT_MACROP, &TempDM);
-	if (TempDM == 0x14)
-		*DM=1;
-	if(TempDM == 0x0A)
-		*DM=2;
-	return status;
+    uint8_t TempDM;
+    VL53L1X_ERROR status;
+    if (DM == NULL) return 1;
+    *DM = 0;
+    status = VL53L1_RdByte(dev, PHASECAL_CONFIG__TIMEOUT_MACROP, &TempDM);
+    if (status != 0) return status;
+    if (TempDM == 0x14) *DM = 1;
+    else if (TempDM == 0x0A) *DM = 2;
+    else return 1;
+    return 0;
 }
 
 VL53L1X_ERROR VL53L1X_SetInterMeasurementInMs(uint16_t dev, uint32_t InterMeasMs)
 {
-	uint16_t ClockPLL;
-	VL53L1X_ERROR status = 0;
-
-	status |= VL53L1_RdWord(dev, VL53L1_RESULT__OSC_CALIBRATE_VAL, &ClockPLL);
-	ClockPLL = ClockPLL&0x3FF;
-	VL53L1_WrDWord(dev, VL53L1_SYSTEM__INTERMEASUREMENT_PERIOD,
-			(uint32_t)(ClockPLL * InterMeasMs * 1.075));
-	return status;
-
+    uint16_t ClockPLL;
+    VL53L1X_ERROR status = VL53L1_RdWord(dev, VL53L1_RESULT__OSC_CALIBRATE_VAL, &ClockPLL);
+    if (status != 0) return status;
+    ClockPLL &= 0x3FF;
+    if (ClockPLL == 0) return 1;
+    return VL53L1_WrDWord(dev, VL53L1_SYSTEM__INTERMEASUREMENT_PERIOD,
+                         (uint32_t)(ClockPLL * InterMeasMs * 1.075));
 }
 
 VL53L1X_ERROR VL53L1X_GetInterMeasurementInMs(uint16_t dev, uint16_t *pIM)
@@ -475,7 +515,6 @@ VL53L1X_ERROR VL53L1X_GetInterMeasurementInMs(uint16_t dev, uint16_t *pIM)
 	uint16_t ClockPLL;
 	VL53L1X_ERROR status = 0;
 	uint32_t tmp;
-
 	status |= VL53L1_RdDWord(dev,VL53L1_SYSTEM__INTERMEASUREMENT_PERIOD, &tmp);
 	*pIM = (uint16_t)tmp;
 	status |= VL53L1_RdWord(dev, VL53L1_RESULT__OSC_CALIBRATE_VAL, &ClockPLL);
@@ -488,7 +527,6 @@ VL53L1X_ERROR VL53L1X_BootState(uint16_t dev, uint8_t *state)
 {
 	VL53L1X_ERROR status = 0;
 	uint8_t tmp = 0;
-
 	status |= VL53L1_RdByte(dev,VL53L1_FIRMWARE__SYSTEM_STATUS, &tmp);
 	*state = tmp;
 	return status;
@@ -498,7 +536,6 @@ VL53L1X_ERROR VL53L1X_GetSensorId(uint16_t dev, uint16_t *sensorId)
 {
 	VL53L1X_ERROR status = 0;
 	uint16_t tmp = 0;
-
 	status |= VL53L1_RdWord(dev, VL53L1_IDENTIFICATION__MODEL_ID, &tmp);
 	*sensorId = tmp;
 	return status;
@@ -508,9 +545,9 @@ VL53L1X_ERROR VL53L1X_GetDistance(uint16_t dev, uint16_t *distance)
 {
 	VL53L1X_ERROR status = 0;
 	uint16_t tmp;
-
 	status |= (VL53L1_RdWord(dev,
 			VL53L1_RESULT__FINAL_CROSSTALK_CORRECTED_RANGE_MM_SD0, &tmp));
+	if (status != 0) return status;
 	*distance = tmp;
 	return status;
 }
@@ -519,7 +556,6 @@ VL53L1X_ERROR VL53L1X_GetSignalPerSpad(uint16_t dev, uint16_t *signalRate)
 {
 	VL53L1X_ERROR status = 0;
 	uint16_t SpNb=1, signal;
-
 	status |= VL53L1_RdWord(dev,
 		VL53L1_RESULT__PEAK_SIGNAL_COUNT_RATE_CROSSTALK_CORRECTED_MCPS_SD0, &signal);
 	status |= VL53L1_RdWord(dev,
@@ -532,7 +568,6 @@ VL53L1X_ERROR VL53L1X_GetAmbientPerSpad(uint16_t dev, uint16_t *ambPerSp)
 {
 	VL53L1X_ERROR status = 0;
 	uint16_t AmbientRate, SpNb = 1;
-
 	status |= VL53L1_RdWord(dev, RESULT__AMBIENT_COUNT_RATE_MCPS_SD, &AmbientRate);
 	status |= VL53L1_RdWord(dev, VL53L1_RESULT__DSS_ACTUAL_EFFECTIVE_SPADS_SD0, &SpNb);
 	*ambPerSp=(uint16_t) (200.0 * AmbientRate / SpNb);
@@ -543,7 +578,6 @@ VL53L1X_ERROR VL53L1X_GetSignalRate(uint16_t dev, uint16_t *signal)
 {
 	VL53L1X_ERROR status = 0;
 	uint16_t tmp;
-
 	status |= VL53L1_RdWord(dev,
 		VL53L1_RESULT__PEAK_SIGNAL_COUNT_RATE_CROSSTALK_CORRECTED_MCPS_SD0, &tmp);
 	*signal = tmp*8;
@@ -554,7 +588,6 @@ VL53L1X_ERROR VL53L1X_GetSpadNb(uint16_t dev, uint16_t *spNb)
 {
 	VL53L1X_ERROR status = 0;
 	uint16_t tmp;
-
 	status |= VL53L1_RdWord(dev,
 			      VL53L1_RESULT__DSS_ACTUAL_EFFECTIVE_SPADS_SD0, &tmp);
 	*spNb = tmp >> 8;
@@ -565,7 +598,6 @@ VL53L1X_ERROR VL53L1X_GetAmbientRate(uint16_t dev, uint16_t *ambRate)
 {
 	VL53L1X_ERROR status = 0;
 	uint16_t tmp;
-
 	status |= VL53L1_RdWord(dev, RESULT__AMBIENT_COUNT_RATE_MCPS_SD, &tmp);
 	*ambRate = tmp*8;
 	return status;
@@ -575,9 +607,9 @@ VL53L1X_ERROR VL53L1X_GetRangeStatus(uint16_t dev, uint8_t *rangeStatus)
 {
 	VL53L1X_ERROR status = 0;
 	uint8_t RgSt;
-
 	*rangeStatus = 255;
 	status |= VL53L1_RdByte(dev, VL53L1_RESULT__RANGE_STATUS, &RgSt);
+	if (status != 0) return status;
 	RgSt = RgSt & 0x1F;
 	if (RgSt < 24)
 		*rangeStatus = status_rtn[RgSt];
@@ -586,28 +618,25 @@ VL53L1X_ERROR VL53L1X_GetRangeStatus(uint16_t dev, uint8_t *rangeStatus)
 
 VL53L1X_ERROR VL53L1X_GetResult(uint16_t dev, VL53L1X_Result_t *pResult)
 {
-	VL53L1X_ERROR status = 0;
-	uint8_t Temp[17];
-	uint8_t RgSt = 255;
-
-	status |= VL53L1_ReadMulti(dev, VL53L1_RESULT__RANGE_STATUS, Temp, 17);
-	RgSt = Temp[0] & 0x1F;
-	if (RgSt < 24)
-		RgSt = status_rtn[RgSt];
-	pResult->Status = RgSt;
-	pResult->Ambient = (Temp[7] << 8 | Temp[8]) * 8;
-	pResult->NumSPADs = Temp[3];
-	pResult->SigPerSPAD = (Temp[15] << 8 | Temp[16]) * 8;
-	pResult->Distance = Temp[13] << 8 | Temp[14];
-
-	return status;
+    uint8_t Temp[17];
+    uint8_t RgSt;
+    VL53L1X_ERROR status;
+    if (pResult == NULL) return 1;
+    status = VL53L1_ReadMulti(dev, VL53L1_RESULT__RANGE_STATUS, Temp, sizeof(Temp));
+    if (status != 0) return status;
+    RgSt = Temp[0] & 0x1F;
+    pResult->Status = (RgSt < 24) ? status_rtn[RgSt] : 255;
+    pResult->Ambient = (((uint16_t)Temp[7] << 8) | Temp[8]) * 8;
+    pResult->NumSPADs = Temp[3];
+    pResult->SigPerSPAD = (((uint16_t)Temp[15] << 8) | Temp[16]) * 8;
+    pResult->Distance = ((uint16_t)Temp[13] << 8) | Temp[14];
+    return 0;
 }
 
 VL53L1X_ERROR VL53L1X_SetOffset(uint16_t dev, int16_t OffsetValue)
 {
 	VL53L1X_ERROR status = 0;
 	int16_t Temp;
-
 	Temp = (OffsetValue*4);
 	status |= VL53L1_WrWord(dev, ALGO__PART_TO_PART_RANGE_OFFSET_MM,
 			(uint16_t)Temp);
@@ -620,17 +649,14 @@ VL53L1X_ERROR  VL53L1X_GetOffset(uint16_t dev, int16_t *offset)
 {
 	VL53L1X_ERROR status = 0;
 	uint16_t Temp;
-
 	status |= VL53L1_RdWord(dev,ALGO__PART_TO_PART_RANGE_OFFSET_MM, &Temp);
 	Temp = Temp<<3;
 	Temp = Temp>>5;
    *offset = (int16_t)(Temp);
-
    if(*offset > 1024)
    {
 		*offset = *offset - 2048;
    }
-
 	return status;
 }
 
@@ -638,7 +664,6 @@ VL53L1X_ERROR VL53L1X_SetXtalk(uint16_t dev, uint16_t XtalkValue)
 {
 /* XTalkValue in count per second to avoid float type */
 	VL53L1X_ERROR status = 0;
-
 	status |= VL53L1_WrWord(dev,
 			ALGO__CROSSTALK_COMPENSATION_X_PLANE_GRADIENT_KCPS,
 			0x0000);
@@ -652,7 +677,6 @@ VL53L1X_ERROR VL53L1X_SetXtalk(uint16_t dev, uint16_t XtalkValue)
 VL53L1X_ERROR VL53L1X_GetXtalk(uint16_t dev, uint16_t *xtalk )
 {
 	VL53L1X_ERROR status = 0;
-
 	status |= VL53L1_RdWord(dev,ALGO__CROSSTALK_COMPENSATION_PLANE_OFFSET_KCPS, xtalk);
 	*xtalk = (uint16_t)((*xtalk*1000)>>9); /* * 1000 to convert kcps to cps and >> 9 (7.9 format) */
 	return status;
@@ -664,17 +688,21 @@ VL53L1X_ERROR VL53L1X_SetDistanceThreshold(uint16_t dev, uint16_t ThreshLow,
 {
 	VL53L1X_ERROR status = 0;
 	uint8_t Temp = 0;
-
 	status |= VL53L1_RdByte(dev, SYSTEM__INTERRUPT_CONFIG_GPIO, &Temp);
+	if (status != 0) return status;
 	Temp = Temp & (~0x6F);
 	Temp = Temp|Window;
 	if (IntOnNoTarget == 0) {
 		status = VL53L1_WrByte(dev, SYSTEM__INTERRUPT_CONFIG_GPIO,Temp);
+		if (status != 0) return status;
 	} else {
 		status = VL53L1_WrByte(dev, SYSTEM__INTERRUPT_CONFIG_GPIO,(Temp | 0x40));
+		if (status != 0) return status;
 	}
-	status |= VL53L1_WrWord(dev, SYSTEM__THRESH_HIGH, ThreshHigh);
-	status |= VL53L1_WrWord(dev, SYSTEM__THRESH_LOW, ThreshLow);
+	status = VL53L1_WrWord(dev, SYSTEM__THRESH_HIGH, ThreshHigh);
+	if (status != 0) return status;
+	status = VL53L1_WrWord(dev, SYSTEM__THRESH_LOW, ThreshLow);
+	if (status != 0) return status;
 	return status;
 }
 
@@ -691,7 +719,6 @@ VL53L1X_ERROR VL53L1X_GetDistanceThresholdLow(uint16_t dev, uint16_t *low)
 {
 	VL53L1X_ERROR status = 0;
 	uint16_t tmp;
-
 	status |= VL53L1_RdWord(dev,SYSTEM__THRESH_LOW, &tmp);
 	*low = tmp;
 	return status;
@@ -701,7 +728,6 @@ VL53L1X_ERROR VL53L1X_GetDistanceThresholdHigh(uint16_t dev, uint16_t *high)
 {
 	VL53L1X_ERROR status = 0;
 	uint16_t tmp;
-
 	status |= VL53L1_RdWord(dev,SYSTEM__THRESH_HIGH, &tmp);
 	*high = tmp;
 	return status;
@@ -727,7 +753,6 @@ VL53L1X_ERROR VL53L1X_SetROI(uint16_t dev, uint16_t X, uint16_t Y)
 {
 	uint8_t OpticalCenter;
 	VL53L1X_ERROR status = 0;
-
 	status |=VL53L1_RdByte(dev, VL53L1_ROI_CONFIG__MODE_ROI_CENTRE_SPAD, &OpticalCenter);
 	if (X > 16)
 		X = 16;
@@ -746,7 +771,6 @@ VL53L1X_ERROR VL53L1X_GetROI_XY(uint16_t dev, uint16_t *ROI_X, uint16_t *ROI_Y)
 {
 	VL53L1X_ERROR status = 0;
 	uint8_t tmp;
-
 	status = VL53L1_RdByte(dev,ROI_CONFIG__USER_ROI_REQUESTED_GLOBAL_XY_SIZE, &tmp);
 	*ROI_X = ((uint16_t)tmp & 0x0F) + 1;
 	*ROI_Y = (((uint16_t)tmp & 0xF0) >> 4) + 1;
@@ -756,7 +780,6 @@ VL53L1X_ERROR VL53L1X_GetROI_XY(uint16_t dev, uint16_t *ROI_X, uint16_t *ROI_Y)
 VL53L1X_ERROR VL53L1X_SetSignalThreshold(uint16_t dev, uint16_t Signal)
 {
 	VL53L1X_ERROR status = 0;
-
 	status |= VL53L1_WrWord(dev,RANGE_CONFIG__MIN_COUNT_RATE_RTN_LIMIT_MCPS,Signal>>3);
 	return status;
 }
@@ -765,7 +788,6 @@ VL53L1X_ERROR VL53L1X_GetSignalThreshold(uint16_t dev, uint16_t *signal)
 {
 	VL53L1X_ERROR status = 0;
 	uint16_t tmp;
-
 	status |= VL53L1_RdWord(dev,
 				RANGE_CONFIG__MIN_COUNT_RATE_RTN_LIMIT_MCPS, &tmp);
 	*signal = tmp <<3;
@@ -775,7 +797,6 @@ VL53L1X_ERROR VL53L1X_GetSignalThreshold(uint16_t dev, uint16_t *signal)
 VL53L1X_ERROR VL53L1X_SetSigmaThreshold(uint16_t dev, uint16_t Sigma)
 {
 	VL53L1X_ERROR status = 0;
-
 	if(Sigma>(0xFFFF>>2)){
 		return 1;
 	}
@@ -788,11 +809,9 @@ VL53L1X_ERROR VL53L1X_GetSigmaThreshold(uint16_t dev, uint16_t *sigma)
 {
 	VL53L1X_ERROR status = 0;
 	uint16_t tmp;
-
 	status |= VL53L1_RdWord(dev,RANGE_CONFIG__SIGMA_THRESH, &tmp);
 	*sigma = tmp >> 2;
 	return status;
-
 }
 
 VL53L1X_ERROR VL53L1X_StartTemperatureUpdate(uint16_t dev)
@@ -800,20 +819,21 @@ VL53L1X_ERROR VL53L1X_StartTemperatureUpdate(uint16_t dev)
 	VL53L1X_ERROR status = 0;
 	uint8_t tmp=0;
 	uint16_t timeout_counter=0;
-
 	status |= VL53L1_WrByte(dev,VL53L1_VHV_CONFIG__TIMEOUT_MACROP_LOOP_BOUND,0x81); /* full VHV */
 	status |= VL53L1_WrByte(dev,0x0B,0x92);
 	status |= VL53L1X_StartRanging(dev);
 	while (tmp == 0)
 		{
 			status = VL53L1X_CheckForDataReady(dev, &tmp);
+		if (status != 0) return status;
 			timeout_counter++;
 			if (timeout_counter >= 1000)
 			{
-				status = (uint8_t)VL53L1X_ERROR_TIMEOUT;
+				status = VL53L1X_ERROR_TIMEOUT;
 				return status;
 			}
 			status = VL53L1_WaitMs(dev, 1);
+		if (status != 0) return status;
 	}
 	status |= VL53L1X_ClearInterrupt(dev);
 	status |= VL53L1X_StopRanging(dev);
@@ -821,4 +841,3 @@ VL53L1X_ERROR VL53L1X_StartTemperatureUpdate(uint16_t dev)
 	status |= VL53L1_WrByte(dev, 0x0B, 0); /* start VHV from the previous temperature */
 	return status;
 }
-

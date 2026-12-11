@@ -1,236 +1,528 @@
 /*
  * game_mode.c
- *
- *  Created on: Dec 7, 2026
- *      Author: peterburton
  */
 
 #include "game_mode.h"
-#include "user_button.h"
+#include "shot_classification.h"
 #include "matrix.h"
-#include <stdio.h>
 #include "ws2812.h"
+#include "impact_detect.h"
+#include "make_detect.h"
+#include "main.h"
 
-void Get_Pig_Score(char *pig_string, uint8_t num_letters);
-void Display_Pig_Score(uint8_t player, uint8_t num_letters);
-void Display_Challange_Mode_Box(void);
-void Update_Challenege_Pixel(uint16_t shot_num, ShotResult shot_result);
-void Display_Challenge_Stats(uint8_t num_makes);
 
-ShotResult Wait_For_Shot_Result(void);
+// Game timing
+#define GAME_ARMING_QUIET_MS       350U
 
-void Display_Pig_Score(uint8_t player, uint8_t num_letters){
-	char player_string[2];
-	char letters_string[4];
-	snprintf(player_string, sizeof(player_string), "%d", player);
-	Get_Pig_Score(letters_string, num_letters);
-	WS2812_Clear();
-	Matrix_Draw_String(player_string, 0, 0, 50, 0);
-	Matrix_Draw_String(letters_string, 5, 50, 25, 30);
-	WS2812_Show();
-}
+#define PIG_FINAL_SCORE_MS         2000U
 
-void Get_Pig_Score(char *pig_string, uint8_t num_letters){
+#define CHALLENGE_FINAL_GRID_MS    1000U
+#define CHALLENGE_FINAL_SCORE_MS   2000U
 
-	switch(num_letters){
-		case 0:
-			snprintf(pig_string, 4, "---");
-			break;
-		case 1:
-			snprintf(pig_string, 4, "P--");
-			break;
-		case 2:
-			snprintf(pig_string, 4, "PI-");
-			break;
-		case 3:
-			snprintf(pig_string, 4, "PIG");
-			break;
-		default:
-			snprintf(pig_string, 4, "ERR");
-			break;
-	}
-}
 
-ShotResult Wait_For_Shot_Result(void){
-	// INIT
-	ShotScore turn_score;
-	turn_score.attempts = 0;
-	turn_score.makes = 0;
+// Display configuration
+#define GAME_BRIGHTNESS            50U
 
-	// WAIT for something to happen on the hoop
-	while(turn_score.attempts == 0){
-		if(Get_User_Button_State()){
-			break;
-		}
-		Score_Tracker_Update(&turn_score);
-	}
-	uint32_t now = HAL_GetTick();
-	uint32_t end_delay_time = now + 800;
-	while(now < end_delay_time){
-		now = HAL_GetTick();
-		Score_Tracker_Update(&turn_score);
-	}
-	// After delay make sure we have the right result
-	return Get_Last_Shot_Result();
-}
 
-void Pig_Mode(PigContext *p_ctx){
-	// make sure in pig mode
-	switch(p_ctx->state){
-		case STATE_GAME_START:
-			p_ctx->game_complete = 0;
-			p_ctx->current_player = 1;
-			p_ctx->player1_letters = 0;
-			p_ctx->player2_letters = 0;
-			p_ctx->pressure = 0;
-			p_ctx->state = STATE_PLAYER_TURN;
-			Matrix_Write_String("GAME START", 0, 0, 50);
-			break;
+// Challenge mode configuration
+#define CHALLENGE_ROWS             5U
+#define CHALLENGE_COLS             5U
 
-		case STATE_PLAYER_TURN:
-			// display players letters
-			if(p_ctx->current_player == 1){
-				Display_Pig_Score(p_ctx->current_player, p_ctx->player1_letters);
-			}
-			else{
-				Display_Pig_Score(p_ctx->current_player, p_ctx->player2_letters);
-			}
-			// Get the shot result for the player turn
-			ShotResult turn_shot_result = Wait_For_Shot_Result();
-			// next turn/state logic
-			if(turn_shot_result == SHOT_MAKE){
-				p_ctx->pressure = (p_ctx->pressure + 1) % 2;
-				p_ctx->current_player = (p_ctx->current_player % 2) + 1;
-			}
-			else{
-				if(p_ctx->pressure == 1){
-					if(p_ctx->current_player == 1) /*player 1*/{
-						p_ctx->player1_letters++;
-					}
-					else{
-						p_ctx->player2_letters++;
-					}
-					if(((p_ctx->player1_letters) >= 3) || ((p_ctx->player2_letters) >= 3)){
-						// display loser's letters
-						if(p_ctx->current_player == 1){
-							Display_Pig_Score(p_ctx->current_player, p_ctx->player1_letters);
-							HAL_Delay(2000);
-						}
-						else{
-							Display_Pig_Score(p_ctx->current_player, p_ctx->player2_letters);
-							HAL_Delay(2000);
-						}
-						p_ctx->state = STATE_GAME_OVER;
-					}
-					p_ctx->pressure = (p_ctx->pressure + 1) % 2;
-					p_ctx->current_player = (p_ctx->current_player % 2) + 1;
+#define CHALLENGE_TOTAL_SHOTS	(CHALLENGE_ROWS * CHALLENGE_COLS)
 
-				}
-				else{
-					p_ctx->current_player = (p_ctx->current_player % 2) + 1;
-				}
-			}
-			break;
-		case STATE_GAME_OVER:
-			Matrix_Write_String("GAME OVER", 50, 0, 0);
-			if(p_ctx->current_player == 1){
-				Matrix_Write_String("PLAYER 1 WINS", 0, 50, 0);
-			}
-			else{
-				Matrix_Write_String("PLAYER 2 WINS", 0, 50, 0);
-			}
-			p_ctx->game_complete = 1;
-			break;
+#define CHALLENGE_SPACING          2U
+#define CHALLENGE_X_OFFSET         7U
 
-	}
-}
 
-void Shoot_Around_Mode(GameContext *ctx){
-	switch(ctx->state){
-		case STATE_GAME_START:
-			// display somthing at the start of the game
-			// move into player turn
-			ctx->shot_score.attempts = 0;
-			ctx->shot_score.makes = 0;
-			ctx->game_complete = 0;
-			ctx->state = STATE_PLAYER_TURN;
-			break;
-		case STATE_PLAYER_TURN:
-			Score_Tracker_Update(&ctx->shot_score);
-			Matrix_Display_Score(ctx->shot_score.makes, ctx->shot_score.attempts);
-			break;
-		default:
-			ctx->state = STATE_GAME_OVER;
-			ctx->game_complete = 1;
-			break;
+/* ==================================================
+ * Shared game helpers
+ * ================================================== */
 
-	}
-		//////////
-}
 
-void Display_Challange_Mode_Box(void){
-	WS2812_Clear();
-	for(uint16_t i = 0; i < 5; i++){
-		for(uint16_t j = 0; j < 5; j++){
-			uint16_t x = i * 2 + 7;
-			uint16_t y = j * 2;
-			Matrix_Set_Pixel(x, y, 0, 0, 50);
-		}
-	}
-	HAL_Delay(70);
-	WS2812_Show();
+// Check whether the current display update is complete
+static uint8_t Game_Display_Is_Complete(void)
+{
+    return !Matrix_Is_Scrolling() && !WS2812_Is_Busy();
 }
 
 
-void Update_Challenege_Pixel(uint16_t shot_num, ShotResult shot_result){
-	uint16_t x = ((shot_num % 5) * 2) + 7;
-	uint16_t y = (shot_num / 5) * 2;
-	if(shot_result == SHOT_MAKE){
-		Matrix_Set_Pixel(x, y, 0, 50, 0);
-	}
-	else{
-		Matrix_Set_Pixel(x, y, 50, 0, 0);
-	}
-	WS2812_Show();
+// Wait for a quiet sensor interval before gameplay
+static uint8_t Game_Arm_Sensors(uint32_t *timer_start)
+{
+    MakeResult make = Make_Detect_Update();
+    ImpactResult impact = Impact_Detection();
+    uint32_t now = HAL_GetTick();
+
+    // Restart timer whenever sensor activity is detected
+    if(make != MAKE_NO || impact != IMPACT_NO){
+        *timer_start = now;
+        return 0;
+    }
+
+    // Check whether the quiet interval has elapsed
+    if((now - *timer_start) < GAME_ARMING_QUIET_MS){
+        return 0;
+    }
+
+    // Begin gameplay with a clean classifier
+    Shot_Classification_Reset();
+    return 1;
 }
 
-void Display_Challenge_Stats(uint8_t num_makes){
-	char stats_string[6];
-	snprintf(stats_string, sizeof(stats_string), "%d/%d", num_makes, 25);
-	WS2812_Clear();
-	Matrix_Draw_String(stats_string, 0, 0, 35, 45);
-	WS2812_Show();
+
+/* ==================================================
+ * Shoot Around mode
+ * ================================================== */
+
+
+void Shoot_Around_Mode(GameContext *ctx)
+{
+    switch(ctx->state){
+
+        case STATE_GAME_START:
+
+            ctx->shot_score.attempts = 0;
+            ctx->shot_score.makes = 0;
+            ctx->game_complete = 0;
+
+            Matrix_Display_Score(0, 0);
+
+            ctx->timer_start = HAL_GetTick();
+            ctx->state = STATE_ARMING;
+            break;
+
+        case STATE_ARMING:
+
+            if(Game_Arm_Sensors(&ctx->timer_start)){
+                ctx->state = STATE_PLAYER_TURN;
+            }
+            break;
+
+        case STATE_PLAYER_TURN:
+
+            // Update the display only when a shot
+            // has been finalized
+            if(Score_Tracker_Update(&ctx->shot_score) != SHOT_NONE){
+                Matrix_Display_Score(ctx->shot_score.makes, ctx->shot_score.attempts);
+            }
+            break;
+
+
+        case STATE_GAME_COMPLETE:
+
+            ctx->game_complete = 1;
+            break;
+
+        default:
+
+            ctx->state = STATE_GAME_COMPLETE;
+            ctx->game_complete = 1;
+            break;
+    }
 }
 
-void Challange_Mode(ChallengeContext *c_ctx){
-	switch(c_ctx->state){
-		case STATE_GAME_START:
-			// display the 5 x 5 box in blue
-			Display_Challange_Mode_Box();
-			//init stuff
-			c_ctx->shot_number = 0;
-			c_ctx->makes = 0;
-			//move into player turn
-			c_ctx->state = STATE_PLAYER_TURN;
-			break;
-		case STATE_PLAYER_TURN:
-			ShotResult turn_shot_result = Wait_For_Shot_Result();
-			if(turn_shot_result == SHOT_MAKE){
-				c_ctx->makes++;
-			}
-			Update_Challenege_Pixel(c_ctx->shot_number, turn_shot_result);
-			// advance to next led
-			c_ctx->shot_number++;
-			if(c_ctx->shot_number >= 25){
-				c_ctx->state = STATE_GAME_OVER;
-			}
-			break;
 
-		case STATE_GAME_OVER:
-			c_ctx->game_complete = 1;
-			Matrix_Display_Score(c_ctx->makes, 25);
-			HAL_Delay(1000);
-			break;
+/* ==================================================
+ * PIG mode helpers
+ * ================================================== */
 
-	}
+
+// Convert the letter count into a displayed PIG score
+static const char *Get_Pig_Score(uint8_t letters)
+{
+    switch(letters){
+        case 0:
+            return "---";
+
+        case 1:
+            return "P--";
+
+        case 2:
+            return "PI-";
+
+        case 3:
+            return "PIG";
+
+        default:
+            return "ERR";
+    }
+}
+
+
+// Display the current player and their PIG score
+static void Display_Pig_Score(PigContext *ctx)
+{
+    const char *player;
+    const char *letters;
+
+    if(ctx->current_player == 1){
+        player = "1";
+        letters = Get_Pig_Score(ctx->player1_letters);
+    }
+    else{
+        player = "2";
+        letters = Get_Pig_Score(ctx->player2_letters);
+    }
+
+    Matrix_Stop_Scroll();
+    WS2812_Clear();
+    // Display the current player in green
+    Matrix_Draw_String(player, 0, 0, GAME_BRIGHTNESS, 0);
+    // Display the player's letters in purple
+    Matrix_Draw_String(letters, 5, GAME_BRIGHTNESS, 0, GAME_BRIGHTNESS);
+    WS2812_Show();
+}
+
+
+// Process the rules of a finalized PIG shot
+static void Pig_Process_Shot(PigContext *ctx, ShotResult result)
+{
+    if(result == SHOT_MAKE){
+        ctx->pressure = !ctx->pressure;
+    }
+
+    else if(result == SHOT_MISS){
+        // Only assign a letter when under pressure
+        if(ctx->pressure){
+            if(ctx->current_player == 1){
+                ctx->player1_letters++;
+            }
+            else{
+                ctx->player2_letters++;
+            }
+            ctx->pressure = 0;
+        }
+    }
+    // Determine whether either player has lost
+    if(ctx->player1_letters >= 3){
+        ctx->winner = 2;
+    }
+    else if(ctx->player2_letters >= 3){
+        ctx->winner = 1;
+    }
+}
+
+
+/* ==================================================
+ * PIG mode
+ * ================================================== */
+
+
+void Pig_Mode(PigContext *ctx)
+{
+    switch(ctx->state){
+
+        case STATE_GAME_START:
+
+            ctx->player1_letters = 0;
+            ctx->player2_letters = 0;
+
+            ctx->current_player = 1;
+            ctx->pressure = 0;
+
+            ctx->winner = 0;
+            ctx->game_complete = 0;
+
+            Matrix_Write_String("GAME START", 0, GAME_BRIGHTNESS, 0);
+
+            ctx->state = STATE_START_MESSAGE;
+            break;
+
+        case STATE_START_MESSAGE:
+
+            Clear_Interrupts();
+
+            if(Game_Display_Is_Complete()){
+
+                Display_Pig_Score(ctx);
+                ctx->timer_start = HAL_GetTick();
+                ctx->state = STATE_ARMING;
+            }
+            break;
+
+        case STATE_ARMING:
+
+            if(Game_Arm_Sensors(&ctx->timer_start)){
+                ctx->state = STATE_PLAYER_TURN;
+            }
+            break;
+
+        case STATE_PLAYER_TURN:
+        {
+            ShotResult result = Shot_Classification_Update();
+            // Wait for a finalized shot
+            if(result == SHOT_NONE){
+                break;
+            }
+            Pig_Process_Shot(ctx, result);
+            // Check whether the game has ended
+            if(ctx->winner != 0){
+                Display_Pig_Score(ctx);
+
+                ctx->timer_start = HAL_GetTick();
+                ctx->state = STATE_RESULT_DELAY;
+                break;
+            }
+            // Switch to the next player
+            ctx->current_player = (ctx->current_player == 1) ? 2 : 1;
+            Display_Pig_Score(ctx);
+            break;
+        }
+
+        case STATE_RESULT_DELAY:
+
+            Clear_Interrupts();
+            // Keep the losing player's score visible
+            if((HAL_GetTick() - ctx->timer_start) >= PIG_FINAL_SCORE_MS){
+                ctx->state = STATE_GAME_OVER;
+            }
+            break;
+
+
+        case STATE_GAME_OVER:
+
+            Clear_Interrupts();
+            Matrix_Write_String("GAME OVER", GAME_BRIGHTNESS, 0, 0);
+            ctx->state = STATE_GAME_OVER_MESSAGE;
+            break;
+
+        case STATE_GAME_OVER_MESSAGE:
+
+            Clear_Interrupts();
+            if(Game_Display_Is_Complete()){
+                if(ctx->winner == 1){
+                    Matrix_Write_String("PLAYER 1 WINS", 0, GAME_BRIGHTNESS, 0);
+                }
+                else{
+                    Matrix_Write_String("PLAYER 2 WINS", 0, GAME_BRIGHTNESS, 0);
+                }
+                ctx->state = STATE_WINNER_MESSAGE;
+            }
+            break;
+
+        case STATE_WINNER_MESSAGE:
+
+            Clear_Interrupts();
+            if(Game_Display_Is_Complete()){
+                ctx->state = STATE_GAME_COMPLETE;
+                ctx->game_complete = 1;
+            }
+            break;
+
+        case STATE_GAME_COMPLETE:
+
+            Clear_Interrupts();
+            ctx->game_complete = 1;
+            break;
+
+        default:
+
+            ctx->state = STATE_GAME_COMPLETE;
+            ctx->game_complete = 1;
+            break;
+    }
+}
+
+
+/* ==================================================
+ * Challenge mode helpers
+ * ================================================== */
+
+
+// Display the initial 5x5 challenge grid
+static void Display_Challenge_Mode_Box(void)
+{
+    Matrix_Stop_Scroll();
+
+    WS2812_Clear();
+
+    for(uint8_t row = 0;
+        row < CHALLENGE_ROWS;
+        row++){
+
+        for(uint8_t col = 0;
+            col < CHALLENGE_COLS;
+            col++){
+
+            uint16_t x =
+                CHALLENGE_X_OFFSET +
+                col * CHALLENGE_SPACING;
+
+            uint16_t y =
+                row * CHALLENGE_SPACING;
+
+            Matrix_Set_Pixel(
+                x,
+                y,
+                0, 0, GAME_BRIGHTNESS
+            );
+        }
+    }
+
+    WS2812_Show();
+}
+
+
+// Update an individual challenge shot indicator
+static void Update_Challenge_Pixel(uint8_t shot_number, ShotResult result)
+{
+    // Protect against an invalid shot index
+    if(shot_number >= CHALLENGE_TOTAL_SHOTS){
+        return;
+    }
+
+    uint16_t x = CHALLENGE_X_OFFSET + (shot_number % CHALLENGE_COLS) * CHALLENGE_SPACING;
+    uint16_t y = (shot_number / CHALLENGE_COLS) * CHALLENGE_SPACING;
+
+    if(result == SHOT_MAKE){
+        // Green represents a made shot
+        Matrix_Set_Pixel(x, y, 0, GAME_BRIGHTNESS, 0);
+    }
+    else if(result == SHOT_MISS){
+        // Red represents a missed shot
+        Matrix_Set_Pixel(x, y, GAME_BRIGHTNESS, 0, 0);
+    }
+    else{
+        return;
+    }
+    WS2812_Show();
+}
+
+
+/* ==================================================
+ * Challenge mode
+ * ================================================== */
+
+
+void Challange_Mode(ChallengeContext *ctx)
+{
+    switch(ctx->state){
+
+        case STATE_GAME_START:
+
+            ctx->shot_number = 0;
+            ctx->makes = 0;
+
+            ctx->game_complete = 0;
+
+            Display_Challenge_Mode_Box();
+
+            ctx->timer_start = HAL_GetTick();
+
+            ctx->state = STATE_ARMING;
+
+            break;
+
+        case STATE_ARMING:
+
+            if(Game_Arm_Sensors(&ctx->timer_start)){
+
+                ctx->state = STATE_PLAYER_TURN;
+            }
+
+            break;
+
+        case STATE_PLAYER_TURN:
+        {
+            ShotResult result =
+                Shot_Classification_Update();
+
+            if(result == SHOT_NONE){
+
+                break;
+            }
+
+            // Prevent an invalid shot index
+            if(ctx->shot_number >= CHALLENGE_TOTAL_SHOTS){
+
+                ctx->state = STATE_GAME_OVER;
+
+                break;
+            }
+
+            // Update the make counter
+            if(result == SHOT_MAKE){
+
+                ctx->makes++;
+            }
+
+            // Update the corresponding grid pixel
+            Update_Challenge_Pixel(
+                ctx->shot_number,
+                result
+            );
+
+            ctx->shot_number++;
+
+            // Check whether all 25 shots are complete
+            if(ctx->shot_number >= CHALLENGE_TOTAL_SHOTS){
+
+                ctx->timer_start = HAL_GetTick();
+
+                ctx->state = STATE_RESULT_DELAY;
+            }
+
+            break;
+        }
+
+        case STATE_RESULT_DELAY:
+
+            Clear_Interrupts();
+
+            // Keep the completed shot grid visible
+            if((HAL_GetTick() - ctx->timer_start) >=
+               CHALLENGE_FINAL_GRID_MS){
+
+                ctx->state = STATE_GAME_OVER;
+            }
+
+            break;
+
+        case STATE_GAME_OVER:
+
+            Clear_Interrupts();
+
+            // Display total makes and attempts
+            Matrix_Display_Score(
+                ctx->makes,
+                CHALLENGE_TOTAL_SHOTS
+            );
+
+            ctx->timer_start = HAL_GetTick();
+
+            ctx->state = STATE_GAME_OVER_MESSAGE;
+
+            break;
+
+        case STATE_GAME_OVER_MESSAGE:
+
+            Clear_Interrupts();
+
+            // Keep the final score visible
+            if((HAL_GetTick() - ctx->timer_start) >=
+               CHALLENGE_FINAL_SCORE_MS){
+
+                ctx->state = STATE_GAME_COMPLETE;
+
+                ctx->game_complete = 1;
+            }
+
+            break;
+
+        case STATE_GAME_COMPLETE:
+
+            Clear_Interrupts();
+
+            ctx->game_complete = 1;
+
+            break;
+
+        default:
+
+            ctx->state = STATE_GAME_COMPLETE;
+
+            ctx->game_complete = 1;
+
+            break;
+    }
 }

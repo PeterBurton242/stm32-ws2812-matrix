@@ -1,29 +1,53 @@
-/*
- * shot_classification.h
- *
- *  Created on: Nov 19, 2026
- *      Author: Peter
- */
-
 #ifndef SHOT_CLASSIFICATION_H
 #define SHOT_CLASSIFICATION_H
 
 #include <stdint.h>
 
-typedef enum{
-	SHOT_MISS = 0,
-	SHOT_MAKE = 1,
-	SHOT_NONE = 3
+
+// Finalized shot results
+typedef enum {
+
+    SHOT_NONE = 0,
+    SHOT_MAKE,
+    SHOT_MISS
+
 } ShotResult;
 
-typedef struct{
-	int8_t attempts;
-	int8_t makes;
+
+// Score for the current game
+typedef struct {
+
+    uint16_t attempts;
+
+    uint16_t makes;
+
 } ShotScore;
 
-ShotResult Shot_Classification_Update(void);
-void Score_Tracker_Update(ShotScore *shot_score);
-ShotResult Get_Last_Shot_Result(void);
+
+// Reset the classifier between games
+void Shot_Classification_Reset(void);
+
+
+// Process and discard pending sensor events
 void Clear_Interrupts(void);
 
-#endif /* INC_SHOT_CLASSIFICATION_H_ */
+
+// Process sensor events and return a finalized shot
+ShotResult Shot_Classification_Update(void);
+
+
+// Process sensor events and update a game score
+ShotResult Score_Tracker_Update(ShotScore *shot_score);
+
+
+// Return the most recent finalized shot
+ShotResult Get_Last_Shot_Result(void);
+
+
+// Check classification status
+uint8_t Shot_Classification_Is_Pending(void);
+
+uint8_t Shot_Classification_Is_Ready(void);
+
+
+#endif
